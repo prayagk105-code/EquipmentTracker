@@ -1,0 +1,58 @@
+name: equipment-tracker
+
+x-backend-environment: &backend-environment
+  ASPNETCORE_ENVIRONMENT: Production
+  ASPNETCORE_HTTP_PORTS: "8080"
+  ConnectionStrings__EquipmentTracker: "Server=sql,1433;Database=EquipmentTrackerDB;User ID=sa;Encrypt=True;TrustServerCertificate=True"
+  Database__Password: "${MSSQL_SA_PASSWORD:?Set MSSQL_SA_PASSWORD in .env}"
+  Authentication__AllowHttp: "true"
+  Authentication__WebSocketOrigins: "http://localhost:${TRACKER_PORT:-8080},http://127.0.0.1:${TRACKER_PORT:-8080}"
+
+services:
+  sql:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    platform: linux/amd64
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: "${MSSQL_SA_PASSWORD:?Set MSSQL_SA_PASSWORD in .env}"
+    volumes:
+      - sql-data:/var/opt/mssql
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - SQLCMDPASSWORD="$${MSSQL_SA_PASSWORD}" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b -l 3 -Q "SELECT 1" >/dev/null
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 15s
+
+  migrate:
+    build: ./backend/EquipmentTracker.API
+    image: equipment-tracker-api:local
+    command: ["--migrate"]
+    environment: *backend-environment
+    depends_on:
+      sql:
+        condition: service_healthy
+
+  backend:
+    build: ./backend/EquipmentTracker.API
+    image: equipment-tracker-api:local
+    environment: *backend-environment
+    volumes:
+      - identity-keys:/home/app/.aspnet/DataProtection-Keys
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "127.0.0.1:${TRACKER_PORT:-8080}:80"
+    depends_on:
+      - backend
+
+volumes:
+  sql-data:
+  identity-keys:
